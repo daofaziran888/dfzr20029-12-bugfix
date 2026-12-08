@@ -9,11 +9,50 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
-        <button class="btn" data-testid="export" type="button" @click="exportRows">
-          导出{{ meta.name }}清单
+        <button
+          class="btn"
+          :class="{ busy: exporting }"
+          data-testid="export"
+          type="button"
+          :aria-busy="exporting"
+          @click="exportRows"
+        >
+          {{ exporting ? '清单导出中…' : `导出${meta.name}清单` }}
         </button>
       </div>
     </header>
+
+    <ul v-if="exportClaims.length" class="export-board" data-testid="export-board" aria-live="polite">
+      <li
+        v-for="claim in exportClaims"
+        :key="claim.key"
+        class="export-claim"
+        :class="`is-${claim.status}`"
+        :data-testid="`export-claim-${claim.seq}`"
+        :data-status="claim.status"
+      >
+        <span class="export-claim-title">领取单 #{{ claim.seq }} · {{ claim.filename }} · {{ scopeLabel(claim) }}</span>
+        <span class="export-claim-detail">{{ claim.detail || '正在导出…' }}</span>
+        <button
+          v-if="claim.status === 'exporting'"
+          class="link"
+          type="button"
+          :data-testid="`export-cancel-${claim.seq}`"
+          @click="cancelClaim(claim)"
+        >
+          取消
+        </button>
+        <button
+          v-if="claim.status === 'failed'"
+          class="link"
+          type="button"
+          :data-testid="`export-retry-${claim.seq}`"
+          @click="retryClaim(claim)"
+        >
+          重试
+        </button>
+      </li>
+    </ul>
 
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
@@ -98,11 +137,17 @@ import { computed, onMounted, ref } from 'vue'
 
 import {
   createEntry,
-  downloadEntries,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import {
+  cancelExport,
+  claimExport,
+  exportRecord,
+  exportRecordsFor,
+} from '@/api/export-center'
+import type { ExportRecord } from '@/api/export-center'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -135,13 +180,32 @@ function resetFilters() {
   void reload()
 }
 
+const exportClaims = computed(() => exportRecordsFor(meta.key))
+const exporting = computed(() => exportRecord(meta.key, filters.value)?.status === 'exporting')
+
 async function exportRows() {
   errorMessage.value = ''
-  try {
-    await downloadEntries(meta.key, filters.value)
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '导出失败'
+  // 并发点击并入同范围的在途领取；领取中心按点击当下的筛选快照导出
+  const claim = await claimExport(meta.key, filters.value)
+  if (claim.status === 'failed' && claim.detail !== '已取消导出') {
+    errorMessage.value = claim.detail
   }
+}
+
+function retryClaim(claim: ExportRecord) {
+  errorMessage.value = ''
+  // 重试沿用原领取单与当时的筛选快照，不登记成另一笔领取
+  void claimExport(claim.module, claim.filters)
+}
+
+function cancelClaim(claim: ExportRecord) {
+  cancelExport(claim.module, claim.filters)
+}
+
+function scopeLabel(claim: ExportRecord): string {
+  const entries = Object.entries(claim.filters)
+  if (!entries.length) return '全部范围'
+  return entries.map(([field, value]) => `${field}=${value}`).join('，')
 }
 
 function openCreate() {

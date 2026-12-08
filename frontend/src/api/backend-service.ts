@@ -46,23 +46,6 @@ export async function runAction(
   return await response.json()
 }
 
-export async function downloadEntries(
-  key: string,
-  filters: Record<string, string> = {},
-): Promise<void> {
-  const query = new URLSearchParams(filters).toString()
-  const response = await request(`/api/${key}/export?${query}`)
-  if (!response.ok) throw new Error('业务数据导出失败')
-  const url = URL.createObjectURL(await response.blob())
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `${key}.csv`
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
-  URL.revokeObjectURL(url)
-}
-
 export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
